@@ -1,0 +1,8 @@
+{
+  "name": "Vòng Quay Kì diệu",
+  "description": "Ứng dụng EdTech tương tác kết hợp vòng quay gọi tên học sinh ngẫu nhiên và hệ thống câu hỏi kiểm tra kiến thức dành cho giáo viên và học sinh.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

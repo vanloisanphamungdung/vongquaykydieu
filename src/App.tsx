@@ -65,6 +65,7 @@ export default function App() {
       data.settings.soundVolume,
       data.settings.bgmEnabled,
       data.settings.bgmVolume,
+      data.settings.bgmStyle,
     );
 
     setSelectedClassId((prev) => {
@@ -83,8 +84,15 @@ export default function App() {
       settings.soundVolume,
       settings.bgmEnabled,
       settings.bgmVolume,
+      settings.bgmStyle,
     );
-  }, [settings.soundEnabled, settings.soundVolume, settings.bgmEnabled, settings.bgmVolume]);
+  }, [
+    settings.soundEnabled,
+    settings.soundVolume,
+    settings.bgmEnabled,
+    settings.bgmVolume,
+    settings.bgmStyle,
+  ]);
 
   useEffect(() => {
     const handleFsChange = () => {

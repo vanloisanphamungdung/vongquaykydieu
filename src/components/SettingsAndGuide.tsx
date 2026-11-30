@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   CheckCircle2,
   Database,
@@ -16,16 +16,21 @@ import {
   Volume2,
 } from 'lucide-react';
 import {
+  AI_VOICE_LABELS,
+  AiVoiceName,
   AppSettings,
   BACKGROUND_THEMES,
   BackupPayload,
   BackgroundThemeId,
+  BGM_STYLE_LABELS,
+  BgmStyle,
   WHEEL_PALETTES,
   WheelPaletteId,
 } from '../types';
 import { exportFullBackup } from '../db/storage';
-import { aiVoice, BrowserVoiceInfo } from '../utils/aiVoice';
+import { aiVoice } from '../utils/aiVoice';
 import { soundFx } from '../utils/sound';
+import { buildQuestionSpeechPlan } from '../utils/vietnameseSpeechText';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface SettingsAndGuideProps {
@@ -47,14 +52,9 @@ export const SettingsAndGuide: React.FC<SettingsAndGuideProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [pendingRestore, setPendingRestore] = useState<BackupPayload | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
-  const [viVoices, setViVoices] = useState<BrowserVoiceInfo[]>([]);
 
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const bgImageInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    return aiVoice.subscribeVoices(setViVoices);
-  }, []);
 
   const cardSurface = isDarkBg
     ? 'bg-slate-900/90 border-slate-800 text-slate-100'
@@ -352,7 +352,7 @@ export const SettingsAndGuide: React.FC<SettingsAndGuideProps> = ({
           </div>
 
           {/* Background Music (BGM) settings */}
-          <div className="space-y-2.5 pt-3 border-t border-slate-200/70">
+          <div className="space-y-3 pt-3 border-t border-slate-200/70">
             <div className="flex items-center justify-between">
               <span className="text-sm font-semibold flex items-center gap-2">
                 <Music className="h-4 w-4 text-indigo-600" />
@@ -367,6 +367,7 @@ export const SettingsAndGuide: React.FC<SettingsAndGuideProps> = ({
                       settings.soundVolume,
                       true,
                       settings.bgmVolume,
+                      settings.bgmStyle,
                     );
                     soundFx.startBgm();
                   }}
@@ -400,6 +401,25 @@ export const SettingsAndGuide: React.FC<SettingsAndGuideProps> = ({
                 </label>
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <span className={`text-xs ${mutedText}`}>Điệu nhạc nền:</span>
+              <select
+                value={settings.bgmStyle}
+                onChange={(e) => {
+                  const nextStyle = e.target.value as BgmStyle;
+                  onUpdateSettings({ ...settings, bgmStyle: nextStyle });
+                }}
+                className={`rounded-xl border px-3 py-1.5 text-xs font-medium ${inputClass}`}
+              >
+                {(Object.entries(BGM_STYLE_LABELS) as [BgmStyle, string][]).map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className="flex items-center gap-3">
               <span className={`text-xs ${mutedText}`}>Âm lượng nhạc nền:</span>
               <input
@@ -418,30 +438,47 @@ export const SettingsAndGuide: React.FC<SettingsAndGuideProps> = ({
             </div>
           </div>
 
-          {/* Vietnamese Browser Voice settings */}
-          <div className="space-y-3 pt-3 border-t border-slate-200/70">
-            <div className="flex items-center justify-between">
+          {/* Vietnamese AI Voice settings */}
+          <div className="space-y-2.5 pt-3 border-t border-slate-200/70">
+            <div className="flex items-center justify-between flex-wrap gap-2">
               <span className="text-sm font-semibold flex items-center gap-2">
                 <Speech className="h-4 w-4 text-emerald-600" />
-                <span>Giọng đọc Tiếng Việt</span>
+                <span>Giọng đọc AI Tiếng Việt (Toán học & Đọc đáp án)</span>
               </span>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => {
+                    aiVoice.resetQuotaCooldown();
                     setError(null);
-                    aiVoice.unlock();
-                    aiVoice.speak({
-                      text: 'Chào mừng các em đến với Vòng quay kì diệu! Chúc các em có một tiết học thật vui và bổ ích!',
-                      volumePercent: Math.max(settings.soundVolume, 85),
-                      voiceURI: settings.browserVoiceURI,
-                      rate: settings.voiceRate ?? 1,
+                    const samplePlan = buildQuestionSpeechPlan(
+                      {
+                        id: 'sample_preview',
+                        prompt: 'Tính 1 + 1 = ? và 3 - 2 = ?',
+                        type: 'multiple_choice_4',
+                        options: ['2 và 1', '3 và 1', '2 và 2', '1 và 1'],
+                        correctAnswer: '2 và 1',
+                        explanation: '',
+                        level: 'nhan_biet',
+                        topic: 'Toán',
+                        lesson: '',
+                        mediaType: 'none',
+                        points: 10,
+                        createdAt: 0,
+                        updatedAt: 0,
+                      },
+                      'Minh Anh',
+                      true,
+                    );
+                    void aiVoice.speakPlan(samplePlan, {
+                      voiceName: settings.aiVoiceName,
+                      volumePercent: settings.soundVolume,
                       onError: (msg) => setError(msg),
                     });
                   }}
-                  className="text-xs font-medium text-blue-600 hover:underline cursor-pointer"
+                  className="text-xs font-medium text-emerald-600 hover:underline cursor-pointer"
                 >
-                  Nghe thử giọng đọc
+                  Nghe thử giọng AI
                 </button>
                 <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
                   <input
@@ -459,60 +496,30 @@ export const SettingsAndGuide: React.FC<SettingsAndGuideProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-              <div>
-                <label className={`block mb-1 ${mutedText}`}>Giọng Tiếng Việt trên trình duyệt:</label>
-                <select
-                  value={settings.browserVoiceURI ?? ''}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      ...settings,
-                      browserVoiceURI: e.target.value,
-                    })
-                  }
-                  className={`w-full rounded-xl border px-3 py-2 text-xs ${inputClass}`}
-                >
-                  <option value="">
-                    Tự động chọn giọng Tiếng Việt tốt nhất ({viVoices.length} giọng)
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+              <select
+                value={settings.aiVoiceName}
+                onChange={(e) =>
+                  onUpdateSettings({
+                    ...settings,
+                    aiVoiceName: e.target.value as AiVoiceName,
+                  })
+                }
+                className={`w-full rounded-xl border px-3 py-2 text-xs font-medium ${inputClass}`}
+              >
+                {(
+                  Object.entries(AI_VOICE_LABELS) as [
+                    AiVoiceName,
+                    { name: string; desc: string },
+                  ][]
+                ).map(([voiceId, info]) => (
+                  <option key={voiceId} value={voiceId}>
+                    {info.name} — {info.desc}
                   </option>
-                  {viVoices.map((v) => (
-                    <option key={v.voiceURI} value={v.voiceURI}>
-                      {v.name} ({v.lang})
-                    </option>
-                  ))}
-                </select>
-              </div>
+                ))}
+              </select>
 
-              <div>
-                <label className={`block mb-1 ${mutedText}`}>Tốc độ đọc:</label>
-                <select
-                  value={settings.voiceRate ?? 1}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      ...settings,
-                      voiceRate: Number(e.target.value),
-                    })
-                  }
-                  className={`w-full rounded-xl border px-3 py-2 text-xs ${inputClass}`}
-                >
-                  <option value={0.85}>Chậm, rõ chữ (0.85x)</option>
-                  <option value={1}>Tự nhiên, chuẩn (1.0x)</option>
-                  <option value={1.15}>Nhanh vừa (1.15x)</option>
-                </select>
-              </div>
-            </div>
-
-            {viVoices.length === 0 && (
-              <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                Trình duyệt hiện tại chưa liệt kê sẵn giọng Tiếng Việt (vi-VN). Khuyến nghị mở bằng Google Chrome hoặc Microsoft Edge để có giọng đọc Tiếng Việt rõ ràng và ổn định.
-              </p>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-              <p className={mutedText}>
-                Miễn phí, không giới hạn lượt đọc khi trình chiếu trên lớp.
-              </p>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
+              <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
                 <input
                   type="checkbox"
                   checked={settings.aiVoiceReadOptions}
@@ -524,7 +531,7 @@ export const SettingsAndGuide: React.FC<SettingsAndGuideProps> = ({
                   }
                   className="h-4 w-4 rounded text-emerald-600"
                 />
-                <span>Đọc cả các phương án A, B, C, D</span>
+                <span>Đọc chậm rãi các phương án A, B, C, D (ngừng nhịp trước kết quả)</span>
               </label>
             </div>
           </div>

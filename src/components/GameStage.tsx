@@ -28,6 +28,8 @@ import {
   AnswerOutcome,
   AppSettings,
   AppTab,
+  BGM_STYLE_LABELS,
+  BgmStyle,
   COGNITIVE_LEVEL_LABELS,
   Classroom,
   CognitiveLevel,
@@ -41,8 +43,14 @@ import {
 } from '../types';
 import { aiVoice } from '../utils/aiVoice';
 import { createId } from '../utils/fileParsers';
+import { useTransparentLotusUrls } from '../utils/lotusAssets';
 import { soundFx } from '../utils/sound';
+import {
+  buildQuestionSpeechPlan,
+  convertMathToVietnamese,
+} from '../utils/vietnameseSpeechText';
 import { ConfirmDialog } from './ConfirmDialog';
+import { LotusPatternFill } from './LotusPatternFill';
 import { SpinWheel } from './SpinWheel';
 
 interface GameStageProps {
@@ -117,6 +125,8 @@ export const GameStage: React.FC<GameStageProps> = ({
   const [aiSpeaking, setAiSpeaking] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
+  const { blueUrl, pinkUrl } = useTransparentLotusUrls();
+
   const spinTriggerRef = useRef<{
     spin: () => void;
     stop: () => void;
@@ -126,6 +136,12 @@ export const GameStage: React.FC<GameStageProps> = ({
   useEffect(() => {
     setTimerSeconds(settings.defaultTimerSeconds);
   }, [settings.defaultTimerSeconds]);
+
+  useEffect(() => {
+    return () => {
+      aiVoice.stop();
+    };
+  }, []);
 
   const currentClass = useMemo(
     () => classes.find((c) => c.id === selectedClassId) ?? null,
@@ -219,6 +235,40 @@ export const GameStage: React.FC<GameStageProps> = ({
     return candidateQuestions[Math.floor(Math.random() * candidateQuestions.length)];
   }, [candidateQuestions, distribution, seqQuestionCursor, usedQuestionIds]);
 
+  const speakWithAi = useCallback(
+    (text: string, style?: string) => {
+      if (!settings.aiVoiceEnabled || !text.trim()) return;
+      void aiVoice.speak({
+        text,
+        voiceName: settings.aiVoiceName,
+        style,
+        volumePercent: settings.soundVolume,
+        onError: (msg) => setAiError(msg),
+        onStatusChange: (speaking) => setAiSpeaking(speaking),
+      });
+    },
+    [settings.aiVoiceEnabled, settings.aiVoiceName, settings.soundVolume],
+  );
+
+  const speakQuestionWithAi = useCallback(
+    (q: Question, studentName: string) => {
+      if (!settings.aiVoiceEnabled) return;
+      const plan = buildQuestionSpeechPlan(q, studentName, settings.aiVoiceReadOptions);
+      void aiVoice.speakPlan(plan, {
+        voiceName: settings.aiVoiceName,
+        volumePercent: settings.soundVolume,
+        onError: (msg) => setAiError(msg),
+        onStatusChange: (speaking) => setAiSpeaking(speaking),
+      });
+    },
+    [
+      settings.aiVoiceEnabled,
+      settings.aiVoiceName,
+      settings.aiVoiceReadOptions,
+      settings.soundVolume,
+    ],
+  );
+
   const handleStartGame = () => {
     if (!currentClass) {
       setSetupWarning('Vui lòng chọn hoặc tạo một lớp học trước khi bắt đầu trò chơi.');
@@ -255,58 +305,8 @@ export const GameStage: React.FC<GameStageProps> = ({
     setActiveQueueIndex(0);
     setIsPaused(false);
     soundFx.unlockAndStartBgmIfEnabled();
-    aiVoice.unlock();
     setPhase('WHEEL');
   };
-
-  const speakWithAi = useCallback(
-    (text: string) => {
-      if (!settings.aiVoiceEnabled) return;
-      setAiError(null);
-      aiVoice.speak({
-        text,
-        volumePercent: Math.max(settings.soundVolume, 85),
-        voiceURI: settings.browserVoiceURI,
-        rate: settings.voiceRate ?? 1,
-        onStatusChange: setAiSpeaking,
-        onError: (msg) => setAiError(msg),
-      });
-    },
-    [
-      settings.aiVoiceEnabled,
-      settings.soundVolume,
-      settings.browserVoiceURI,
-      settings.voiceRate,
-    ],
-  );
-
-  const buildQuestionSpeechText = useCallback(
-    (q: Question, studentName?: string): string => {
-      const prefix = studentName ? `Câu hỏi dành cho bạn ${studentName}: ` : 'Câu hỏi: ';
-      if (
-        settings.aiVoiceReadOptions &&
-        q.options.length > 0 &&
-        q.type !== 'true_false'
-      ) {
-        const letters = ['A', 'B', 'C', 'D'];
-        const optsText = q.options
-          .map((o, idx) => `${letters[idx] ?? idx + 1}: ${o}`)
-          .join('. ');
-        return `${prefix}${q.prompt}. Các phương án lựa chọn gồm có: ${optsText}.`;
-      }
-      if (settings.aiVoiceReadOptions && q.type === 'true_false') {
-        return `${prefix}${q.prompt}. Đúng hay Sai?`;
-      }
-      return `${prefix}${q.prompt}`;
-    },
-    [settings.aiVoiceReadOptions],
-  );
-
-  useEffect(() => {
-    return () => {
-      aiVoice.stop();
-    };
-  }, []);
 
   const handleSpinComplete = useCallback(
     async (pickedStudent: Student) => {
@@ -332,9 +332,9 @@ export const GameStage: React.FC<GameStageProps> = ({
         if (nextQueue.length >= Math.min(multiCount, currentClass?.students.length ?? multiCount)) {
           setActiveQueueIndex(0);
           setPhase('REVEAL');
-          const namesText = nextQueue.map((s) => s.name).join(', ');
           speakWithAi(
-            `Xin chúc mừng các bạn ${namesText} đã được vòng quay kì diệu lựa chọn! Hãy sẵn sàng thử tài kiến thức nhé!`,
+            `Xin chúc mừng các bạn ${nextQueue.map((s) => s.name).join(', ')} đã được vòng quay lựa chọn!`,
+            'Đọc vui tươi, rõ ràng, chậm rãi bằng tiếng Việt.',
           );
         }
       } else {
@@ -342,7 +342,8 @@ export const GameStage: React.FC<GameStageProps> = ({
         setActiveQueueIndex(0);
         setPhase('REVEAL');
         speakWithAi(
-          `Xin chúc mừng bạn ${pickedStudent.name} đã được vòng quay lựa chọn! Mời bạn sẵn sàng trả lời câu hỏi!`,
+          `Xin chúc mừng bạn ${pickedStudent.name} đã được vòng quay lựa chọn!`,
+          'Đọc vui tươi, rõ ràng, chậm rãi bằng tiếng Việt.',
         );
       }
     },
@@ -365,17 +366,8 @@ export const GameStage: React.FC<GameStageProps> = ({
     setQuestionStartTime(Date.now());
     setLastEvaluation(null);
     setPhase('QUESTION');
-
-    const studentName = selectedQueue[activeQueueIndex]?.name;
-    speakWithAi(buildQuestionSpeechText(q, studentName));
-  }, [
-    pickNextQuestion,
-    timerSeconds,
-    selectedQueue,
-    activeQueueIndex,
-    speakWithAi,
-    buildQuestionSpeechText,
-  ]);
+    speakQuestionWithAi(q, activeStudent?.name ?? '');
+  }, [pickNextQuestion, timerSeconds, activeStudent, speakQuestionWithAi]);
 
   const fireCelebration = () => {
     try {
@@ -402,24 +394,25 @@ export const GameStage: React.FC<GameStageProps> = ({
 
     setAnswerCheckStatus(isCorrect ? 'correct' : 'wrong');
 
-    const letter =
-      currentQuestion.type === 'true_false'
-        ? ''
-        : `${['A', 'B', 'C', 'D'][idx] ?? idx + 1}, `;
+    const letter = ['A', 'B', 'C', 'D'][idx] ?? String(idx + 1);
+    const pickedSpoken = convertMathToVietnamese(opt);
+    const correctSpoken = convertMathToVietnamese(currentQuestion.correctAnswer);
 
     if (isCorrect) {
       soundFx.playCorrect();
       fireCelebration();
       speakWithAi(
-        `Chính xác! Chúc mừng bạn ${activeStudent.name} đã chọn đáp án ${letter}${opt} hoàn toàn đúng!`,
+        `Chính xác! Chúc mừng bạn ${activeStudent.name} đã chọn đáp án ${letter}...... ${pickedSpoken}.`,
+        'Đọc hào hứng, rõ ràng và chậm rãi bằng tiếng Việt, ngừng nhẹ sau chữ cái phương án.',
       );
     } else {
       soundFx.playEncourage();
-      const correctHint = currentQuestion.correctAnswer
-        ? ` Đáp án đúng là ${currentQuestion.correctAnswer}.`
-        : '';
+      const correction = correctSpoken
+        ? `Đáp án đúng phải là: ${correctSpoken}.`
+        : 'Hãy cố gắng ở câu hỏi tiếp theo nhé!';
       speakWithAi(
-        `Tiếc quá, đáp án ${letter}${opt} là chưa đúng rồi!${correctHint} Không sao đâu bạn ${activeStudent.name}, hãy cố gắng ở câu sau nhé!`,
+        `Chưa đúng rồi! Bạn ${activeStudent.name} chọn phương án ${letter}...... ${pickedSpoken}. ${correction}`,
+        'Đọc nhẹ nhàng, khích lệ, rõ ràng và chậm rãi bằng tiếng Việt.',
       );
     }
   };
@@ -439,16 +432,21 @@ export const GameStage: React.FC<GameStageProps> = ({
 
     setAnswerCheckStatus(isCorrect ? 'correct' : 'wrong');
 
+    const typedSpoken = convertMathToVietnamese(typedAnswer);
+    const correctSpoken = convertMathToVietnamese(currentQuestion.correctAnswer);
+
     if (isCorrect) {
       soundFx.playCorrect();
       fireCelebration();
       speakWithAi(
-        `Chính xác! Chúc mừng bạn ${activeStudent.name} đã trả lời đúng: ${typedAnswer.trim()}!`,
+        `Chính xác! Bạn ${activeStudent.name} trả lời đúng là ${typedSpoken}.`,
+        'Đọc vui tươi, rõ ràng và chậm rãi bằng tiếng Việt.',
       );
     } else {
       soundFx.playEncourage();
       speakWithAi(
-        `Chưa đúng rồi bạn ${activeStudent.name} ơi! Đáp án chính xác là ${currentQuestion.correctAnswer}.`,
+        `Chưa chính xác! Đáp án đúng là ${correctSpoken}.`,
+        'Đọc nhẹ nhàng, khích lệ, rõ ràng và chậm rãi bằng tiếng Việt.',
       );
     }
   };
@@ -541,23 +539,27 @@ export const GameStage: React.FC<GameStageProps> = ({
       });
       setPhase('EVALUATED');
 
-      const alreadySpokeSameOutcome =
-        (answerCheckStatus === 'correct' && outcome === 'correct') ||
-        (answerCheckStatus === 'wrong' && outcome === 'wrong');
-
-      if (!alreadySpokeSameOutcome) {
-        let feedbackSpeech = '';
+      // Speak evaluation result when teacher grades orally without prior option feedback
+      if (answerCheckStatus === null) {
         if (outcome === 'correct') {
-          feedbackSpeech = `Xuất sắc! Chúc mừng bạn ${activeStudent.name} đã trả lời hoàn toàn chính xác!`;
+          speakWithAi(
+            `Tuyệt vời! Bạn ${activeStudent.name} đã trả lời chính xác và nhận được ${basePoints + bonusPoints} điểm.`,
+            'Đọc hào hứng, rõ ràng và chậm rãi bằng tiếng Việt.',
+          );
         } else if (outcome === 'needs_improvement') {
-          feedbackSpeech = `Bạn ${activeStudent.name} đã có ý đúng rồi, mình bổ sung thêm một chút nữa cho trọn vẹn nhé!`;
+          speakWithAi(
+            `Bạn ${activeStudent.name} trả lời có ý đúng, cần bổ sung thêm một chút nhé.`,
+            'Đọc nhẹ nhàng, khích lệ bằng tiếng Việt.',
+          );
         } else if (outcome === 'wrong') {
-          feedbackSpeech = `Tiếc quá, câu trả lời chưa chính xác rồi! Không sao đâu bạn ${activeStudent.name}, hãy cố gắng ở lượt sau nhé!`;
-        } else {
-          feedbackSpeech = `Cảm ơn bạn ${activeStudent.name}, chúng ta hãy cùng lắng nghe đáp án chuẩn để ghi nhớ kiến thức nhé!`;
+          const correctSpoken = convertMathToVietnamese(currentQuestion.correctAnswer);
+          speakWithAi(
+            correctSpoken
+              ? `Chưa đúng rồi! Đáp án chuẩn là ${correctSpoken}.`
+              : `Chưa chính xác! Bạn ${activeStudent.name} cố gắng ở lượt sau nhé.`,
+            'Đọc nhẹ nhàng, khích lệ, rõ ràng và chậm rãi bằng tiếng Việt.',
+          );
         }
-
-        speakWithAi(feedbackSpeech);
       }
     },
     [
@@ -569,9 +571,9 @@ export const GameStage: React.FC<GameStageProps> = ({
       selectedOption,
       typedAnswer,
       answerCheckStatus,
+      speakWithAi,
       onUpdateClass,
       onRecordTurn,
-      speakWithAi,
     ],
   );
 
@@ -608,7 +610,7 @@ export const GameStage: React.FC<GameStageProps> = ({
         setQuestionStartTime(Date.now());
         setLastEvaluation(null);
         setPhase('QUESTION');
-        speakWithAi(buildQuestionSpeechText(q, selectedQueue[nextIdx]?.name));
+        speakQuestionWithAi(q, selectedQueue[nextIdx].name);
       }
       return;
     }
@@ -621,8 +623,7 @@ export const GameStage: React.FC<GameStageProps> = ({
     selectedQueue,
     pickNextQuestion,
     timerSeconds,
-    speakWithAi,
-    buildQuestionSpeechText,
+    speakQuestionWithAi,
   ]);
 
   // Keyboard shortcuts
@@ -956,36 +957,59 @@ export const GameStage: React.FC<GameStageProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !settings.bgmEnabled;
-                  onUpdateSettings({ ...settings, bgmEnabled: next });
-                  if (next) {
-                    setTimeout(() => soundFx.startBgm(), 30);
-                  } else {
-                    soundFx.stopBgm();
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !settings.bgmEnabled;
+                    onUpdateSettings({ ...settings, bgmEnabled: next });
+                    if (next) {
+                      setTimeout(() => soundFx.startBgm(), 30);
+                    } else {
+                      soundFx.stopBgm();
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-l-xl border px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                    settings.bgmEnabled
+                      ? isDarkBg
+                        ? 'border-indigo-500/50 bg-indigo-950/60 text-indigo-200'
+                        : 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                      : isDarkBg
+                        ? 'border-slate-700 bg-slate-800'
+                        : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <Music className="h-3.5 w-3.5" />
+                  <span>{settings.bgmEnabled ? 'Nhạc nền: Bật' : 'Nhạc nền: Tắt'}</span>
+                </button>
+                <select
+                  aria-label="Chọn điệu nhạc nền"
+                  value={settings.bgmStyle}
+                  onChange={(e) =>
+                    onUpdateSettings({ ...settings, bgmStyle: e.target.value as BgmStyle })
                   }
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium cursor-pointer ${
-                  settings.bgmEnabled
-                    ? isDarkBg
-                      ? 'border-indigo-500/50 bg-indigo-950/60 text-indigo-200'
-                      : 'border-indigo-200 bg-indigo-50 text-indigo-700'
-                    : isDarkBg
-                      ? 'border-slate-700 bg-slate-800'
-                      : 'border-slate-200 bg-white'
-                }`}
-              >
-                <Music className="h-3.5 w-3.5" />
-                <span>{settings.bgmEnabled ? 'Nhạc nền: Bật' : 'Nhạc nền: Tắt'}</span>
-              </button>
+                  className={`rounded-r-xl border border-l-0 px-2 py-1.5 text-xs font-medium cursor-pointer ${
+                    isDarkBg
+                      ? 'border-slate-700 bg-slate-800 text-slate-100'
+                      : 'border-slate-200 bg-white text-slate-700'
+                  }`}
+                >
+                  {(Object.entries(BGM_STYLE_LABELS) as [BgmStyle, string][]).map(
+                    ([styleId, label]) => (
+                      <option key={styleId} value={styleId}>
+                        {label}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </div>
 
               <button
                 type="button"
                 onClick={() => {
                   const next = !settings.aiVoiceEnabled;
                   if (!next) aiVoice.stop();
+                  setAiError(null);
                   onUpdateSettings({ ...settings, aiVoiceEnabled: next });
                 }}
                 className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium cursor-pointer ${
@@ -998,14 +1022,8 @@ export const GameStage: React.FC<GameStageProps> = ({
                       : 'border-slate-200 bg-white'
                 }`}
               >
-                <Speech className="h-3.5 w-3.5" />
-                <span>
-                  {aiSpeaking
-                    ? 'Đang đọc...'
-                    : settings.aiVoiceEnabled
-                      ? 'Giọng đọc: Bật'
-                      : 'Giọng đọc: Tắt'}
-                </span>
+                <Speech className={`h-3.5 w-3.5 ${aiSpeaking ? 'animate-pulse text-emerald-600' : ''}`} />
+                <span>{settings.aiVoiceEnabled ? 'Giọng AI: Bật' : 'Giọng AI: Tắt'}</span>
               </button>
 
               <button
@@ -1072,15 +1090,15 @@ export const GameStage: React.FC<GameStageProps> = ({
           </div>
 
           {aiError && (
-            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 flex items-center justify-between gap-3">
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 flex items-center justify-between gap-3">
               <span>{aiError}</span>
               <button
                 type="button"
                 onClick={() => setAiError(null)}
-                className="p-1 rounded hover:bg-amber-100 cursor-pointer"
-                aria-label="Đóng thông báo"
+                className="rounded-md p-1 hover:bg-amber-100 cursor-pointer"
+                aria-label="Đóng thông báo giọng đọc AI"
               >
-                <X className="h-4 w-4" />
+                <X className="h-3.5 w-3.5" />
               </button>
             </div>
           )}
@@ -1102,11 +1120,27 @@ export const GameStage: React.FC<GameStageProps> = ({
           {phase === 'WHEEL' && (
             <div className={`rounded-2xl border p-6 sm:p-8 flex flex-col items-center ${cardSurface}`}>
               {spinMode === 'multi_select' && selectedQueue.length > 0 && (
-                <div className="mb-5 w-full max-w-xl rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900 text-center">
-                  <span className="font-semibold">
+                <div className="mb-5 w-full max-w-2xl rounded-xl border border-blue-200 bg-blue-50/80 px-4 py-3 text-sm text-blue-900 text-center">
+                  <div className="font-semibold mb-2">
                     Đã chọn {selectedQueue.length}/{multiCount} học sinh:
-                  </span>{' '}
-                  {selectedQueue.map((s) => s.name).join(', ')}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {selectedQueue.map((s, idx) => (
+                      <span
+                        key={`${s.id}_${idx}`}
+                        className={`relative overflow-hidden inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold shadow-xs ${
+                          idx % 2 === 0
+                            ? 'border-pink-300 bg-pink-50 text-slate-900'
+                            : 'border-sky-300 bg-sky-50 text-slate-900'
+                        }`}
+                      >
+                        <LotusPatternFill index={idx} opacity={0.75} />
+                        <span className="relative z-10 rounded-md bg-white/85 px-1.5 py-0.5">
+                          {s.name}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -1161,16 +1195,39 @@ export const GameStage: React.FC<GameStageProps> = ({
               </p>
 
               <div className="mt-4 flex flex-wrap items-center justify-center gap-4">
-                {selectedQueue.map((stu, idx) => (
-                  <div
-                    key={`${stu.id}_${idx}`}
-                    className="rounded-2xl bg-blue-600 px-8 py-5 text-white shadow-xl shadow-blue-600/25"
-                  >
-                    <div className="text-3xl sm:text-5xl font-bold font-display">
-                      {stu.name}
+                {selectedQueue.map((stu, idx) => {
+                  const leftLotus = idx % 2 === 0 ? pinkUrl : blueUrl;
+                  const rightLotus = idx % 2 === 0 ? blueUrl : pinkUrl;
+                  return (
+                    <div
+                      key={`${stu.id}_${idx}`}
+                      className={`relative overflow-hidden inline-flex items-center gap-4 rounded-2xl px-6 sm:px-8 py-4 sm:py-5 text-white shadow-xl border border-white/30 ${
+                        idx % 2 === 0
+                          ? 'bg-gradient-to-r from-indigo-600 via-blue-600 to-fuchsia-600 shadow-indigo-600/25'
+                          : 'bg-gradient-to-r from-sky-600 via-blue-600 to-indigo-700 shadow-blue-600/25'
+                      }`}
+                    >
+                      <LotusPatternFill index={idx} opacity={0.62} />
+                      <span className="relative z-10 inline-flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-full bg-white/95 shadow-md ring-2 ring-white/70 overflow-hidden">
+                        <img
+                          src={leftLotus}
+                          alt=""
+                          className="h-10 w-10 sm:h-12 sm:w-12 object-contain"
+                        />
+                      </span>
+                      <div className="relative z-10 rounded-xl bg-slate-950/30 backdrop-blur-[2px] px-4 py-1 text-3xl sm:text-5xl font-bold font-display drop-shadow-sm">
+                        {stu.name}
+                      </div>
+                      <span className="relative z-10 inline-flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-full bg-white/95 shadow-md ring-2 ring-white/70 overflow-hidden">
+                        <img
+                          src={rightLotus}
+                          alt=""
+                          className="h-10 w-10 sm:h-12 sm:w-12 object-contain"
+                        />
+                      </span>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <div className="mt-8 flex flex-wrap justify-center gap-3">
@@ -1191,12 +1248,34 @@ export const GameStage: React.FC<GameStageProps> = ({
             <div className={`rounded-2xl border p-5 sm:p-8 ${cardSurface}`}>
               {/* Top Q&A HUD */}
               <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-200/70">
-                <div>
-                  <div className={`text-xs font-medium ${mutedText}`}>
-                    Đang trả lời {selectedQueue.length > 1 ? `(${activeQueueIndex + 1}/${selectedQueue.length})` : ''}
-                  </div>
-                  <div className="text-2xl font-bold text-blue-600 mt-0.5">
-                    {activeStudent.name}
+                <div
+                  className={`relative overflow-hidden rounded-2xl border px-4 py-2.5 flex items-center gap-3 ${
+                    isDarkBg
+                      ? 'border-slate-700 bg-slate-800/90'
+                      : activeQueueIndex % 2 === 0
+                        ? 'border-pink-200 bg-pink-50/75'
+                        : 'border-sky-200 bg-sky-50/75'
+                  }`}
+                >
+                  <LotusPatternFill index={activeQueueIndex} opacity={isDarkBg ? 0.45 : 0.72} />
+                  <span className="relative z-10 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/80 bg-white/95 shadow-xs overflow-hidden">
+                    <img
+                      src={activeQueueIndex % 2 === 0 ? pinkUrl : blueUrl}
+                      alt=""
+                      className="h-9 w-9 object-contain"
+                    />
+                  </span>
+                  <div
+                    className={`relative z-10 rounded-xl px-3 py-1 ${
+                      isDarkBg ? 'bg-slate-900/80' : 'bg-white/85'
+                    }`}
+                  >
+                    <div className={`text-xs font-medium ${mutedText}`}>
+                      Đang trả lời {selectedQueue.length > 1 ? `(${activeQueueIndex + 1}/${selectedQueue.length})` : ''}
+                    </div>
+                    <div className="text-xl sm:text-2xl font-bold text-blue-600 mt-0.5">
+                      {activeStudent.name}
+                    </div>
                   </div>
                 </div>
 
@@ -1250,28 +1329,35 @@ export const GameStage: React.FC<GameStageProps> = ({
                 )}
               </div>
 
-              {/* Question Prompt + AI Voice Replay */}
+              {/* Question Prompt */}
               <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
-                <h2 className="text-xl sm:text-2xl font-bold leading-snug flex-1">
+                <h2 className="text-xl sm:text-2xl font-bold leading-snug flex-1 min-w-[240px]">
                   {currentQuestion.prompt}
                 </h2>
                 {settings.aiVoiceEnabled && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      speakWithAi(
-                        buildQuestionSpeechText(currentQuestion, activeStudent.name),
-                      )
-                    }
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shrink-0 cursor-pointer ${
-                      isDarkBg
-                        ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100'
-                        : 'border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700'
-                    }`}
-                  >
-                    <Speech className="h-4 w-4" />
-                    <span>{aiSpeaking ? 'Đang đọc...' : 'Đọc lại câu hỏi'}</span>
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (aiSpeaking) {
+                          aiVoice.stop();
+                          setAiSpeaking(false);
+                        } else {
+                          speakQuestionWithAi(currentQuestion, activeStudent.name);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
+                        aiSpeaking
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                          : isDarkBg
+                            ? 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100'
+                            : 'border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700'
+                      }`}
+                    >
+                      <Speech className={`h-4 w-4 ${aiSpeaking ? 'animate-pulse' : ''}`} />
+                      <span>{aiSpeaking ? 'Dừng đọc AI' : 'Đọc lại câu hỏi & đáp án'}</span>
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -1520,9 +1606,14 @@ export const GameStage: React.FC<GameStageProps> = ({
                   )}
                 </div>
 
-                <h3 className="text-2xl font-bold">
-                  {lastEvaluation.studentName} · {OUTCOME_LABELS[lastEvaluation.outcome]}
-                </h3>
+                <div className="mb-2 flex justify-center">
+                  <div className="relative overflow-hidden inline-flex items-center gap-3 rounded-2xl border border-white/80 bg-white/75 px-5 py-2 shadow-xs">
+                    <LotusPatternFill index={activeQueueIndex} opacity={0.72} />
+                    <h3 className="relative z-10 rounded-lg bg-white/85 px-3 py-0.5 text-2xl font-bold text-slate-900">
+                      {lastEvaluation.studentName} · {OUTCOME_LABELS[lastEvaluation.outcome]}
+                    </h3>
+                  </div>
+                </div>
 
                 <p className="mt-1.5 text-sm">
                   {lastEvaluation.outcome === 'correct'
@@ -1631,6 +1722,7 @@ export const GameStage: React.FC<GameStageProps> = ({
         danger
         confirmLabel="Xác nhận chơi lại"
         onConfirm={async () => {
+          aiVoice.stop();
           setConfirmResetOpen(false);
           setCalledStudentIds([]);
           setUsedQuestionIds([]);

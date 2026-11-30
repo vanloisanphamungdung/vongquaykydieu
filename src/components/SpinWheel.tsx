@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Play, Square } from 'lucide-react';
 import { Student, WHEEL_PALETTES, WheelPaletteId } from '../types';
-import { aiVoice } from '../utils/aiVoice';
+import { loadTransparentLotuses } from '../utils/lotusAssets';
 import { soundFx } from '../utils/sound';
 
 interface SpinWheelProps {
@@ -95,6 +95,11 @@ export const SpinWheel: React.FC<SpinWheelProps> = ({
   const pointerTiltRef = useRef(0);
   const lastSegmentRef = useRef(-1);
   const bulbPhaseRef = useRef(0);
+  const lotusRef = useRef<{
+    blue: HTMLCanvasElement;
+    pink: HTMLCanvasElement;
+    patterns: HTMLCanvasElement[];
+  } | null>(null);
 
   const spinStateRef = useRef<{
     startRotation: number;
@@ -227,13 +232,29 @@ export const SpinWheel: React.FC<SpinWheelProps> = ({
         ctx.fillStyle = sliceGrad;
         ctx.fill();
 
-        // Subtle luminous highlight overlay inside slice
+        // Subtle luminous highlight & rotating lotus motif fill covering the entire slice
         ctx.save();
         ctx.clip();
+
+        const lotusImgs = lotusRef.current;
+        if (lotusImgs && lotusImgs.patterns.length > 0) {
+          const patternCanvas = lotusImgs.patterns[i % lotusImgs.patterns.length];
+          const pattern = ctx.createPattern(patternCanvas, 'repeat');
+          if (pattern) {
+            ctx.save();
+            ctx.translate(cx, cy);
+            // Rotate pattern along the slice centerline & cycle rotation offset per slice
+            ctx.rotate(startAngle + sliceAngle / 2 + (i % 4) * 0.28);
+            ctx.fillStyle = pattern;
+            ctx.fillRect(-wheelRadius, -wheelRadius, wheelRadius * 2, wheelRadius * 2);
+            ctx.restore();
+          }
+        }
+
         const sheenGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, wheelRadius);
-        sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.25)');
-        sheenGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.06)');
-        sheenGrad.addColorStop(1, 'rgba(0, 0, 0, 0.12)');
+        sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+        sheenGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.04)');
+        sheenGrad.addColorStop(1, 'rgba(0, 0, 0, 0.14)');
         ctx.fillStyle = sheenGrad;
         ctx.fill();
         ctx.restore();
@@ -243,26 +264,56 @@ export const SpinWheel: React.FC<SpinWheelProps> = ({
         ctx.strokeStyle = 'rgba(255,255,255,0.92)';
         ctx.stroke();
 
-        // Draw student name along slice radius
+        // Draw student name & prominent lotus ornament along slice radius
         ctx.save();
         ctx.translate(cx, cy);
         ctx.rotate(startAngle + sliceAngle / 2);
 
+        const lotusSize =
+          count <= 10
+            ? Math.round(wheelRadius * 0.125)
+            : count <= 18
+              ? Math.round(wheelRadius * 0.095)
+              : count <= 30
+                ? Math.round(wheelRadius * 0.072)
+                : 0;
+
+        if (lotusImgs && lotusSize > 0) {
+          const lotusCanvas = i % 2 === 0 ? lotusImgs.pink : lotusImgs.blue;
+          const lx = wheelRadius - lotusSize / 2 - 8;
+          const ly = 0;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(lx, ly, lotusSize * 0.54, 0, TWO_PI);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+          ctx.fill();
+          ctx.rotate(Math.PI / 2);
+          ctx.drawImage(
+            lotusCanvas,
+            -lotusSize / 2,
+            -lx - lotusSize / 2,
+            lotusSize,
+            lotusSize,
+          );
+          ctx.restore();
+        }
+
         const fontSize =
           count <= 8
-            ? Math.max(15, Math.floor(wheelRadius * 0.092))
+            ? Math.max(15, Math.floor(wheelRadius * 0.088))
             : count <= 18
-              ? Math.max(12, Math.floor(wheelRadius * 0.07))
+              ? Math.max(12, Math.floor(wheelRadius * 0.068))
               : count <= 36
                 ? Math.max(10, Math.floor(wheelRadius * 0.052))
                 : 9;
 
         ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
-        ctx.fillStyle = palette.textColor;
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
 
-        const maxTextWidth = wheelRadius * 0.64;
+        const textRightEdge = lotusSize > 0 ? wheelRadius - lotusSize - 16 : wheelRadius - 18;
+        const maxTextWidth = Math.max(40, textRightEdge - wheelRadius * 0.24);
         let label = list[i].name;
         if (ctx.measureText(label).width > maxTextWidth) {
           while (label.length > 3 && ctx.measureText(`${label}…`).width > maxTextWidth) {
@@ -271,10 +322,20 @@ export const SpinWheel: React.FC<SpinWheelProps> = ({
           label = `${label}…`;
         }
 
-        ctx.shadowColor = 'rgba(15, 23, 42, 0.42)';
-        ctx.shadowBlur = 4;
+        // High-contrast outline + shadow so student names stay sharp over floral motifs
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = Math.max(3, Math.round(fontSize * 0.22));
+        ctx.strokeStyle =
+          palette.textColor === '#FFFFFF'
+            ? 'rgba(15, 23, 42, 0.68)'
+            : 'rgba(255, 255, 255, 0.92)';
+        ctx.strokeText(label, textRightEdge, 0);
+
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.35)';
+        ctx.shadowBlur = 3;
         ctx.shadowOffsetY = 1;
-        ctx.fillText(label, wheelRadius - 20, 0);
+        ctx.fillStyle = palette.textColor;
+        ctx.fillText(label, textRightEdge, 0);
         ctx.restore();
       }
     }
@@ -380,6 +441,26 @@ export const SpinWheel: React.FC<SpinWheelProps> = ({
   }, [drawWheel]);
 
   useEffect(() => {
+    let mounted = true;
+    loadTransparentLotuses()
+      .then((res) => {
+        if (!mounted) return;
+        lotusRef.current = {
+          blue: res.blueCanvas,
+          pink: res.pinkCanvas,
+          patterns: res.wheelPatternCanvases,
+        };
+        drawWheel();
+      })
+      .catch(() => {
+        // Ignore if lotus asset fails to load
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [drawWheel]);
+
+  useEffect(() => {
     drawWheel();
   }, [drawWheel, students]);
 
@@ -478,7 +559,6 @@ export const SpinWheel: React.FC<SpinWheelProps> = ({
     if (list.length === 0) return;
 
     soundFx.unlockAndStartBgmIfEnabled();
-    aiVoice.unlock();
 
     const targetIndex = Math.floor(secureRandomFloat() * list.length);
     const targetStudent = list[targetIndex];

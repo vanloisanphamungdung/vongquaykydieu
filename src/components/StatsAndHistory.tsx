@@ -21,6 +21,7 @@ import {
 } from '../types';
 import { exportSummaryToExcel, exportSummaryToPdf } from '../utils/exportReports';
 import { ConfirmDialog } from './ConfirmDialog';
+import { LotusPatternFill } from './LotusPatternFill';
 
 interface StatsAndHistoryProps {
   classes: Classroom[];
@@ -250,22 +251,29 @@ export const StatsAndHistory: React.FC<StatsAndHistoryProps> = ({
               {topPerformers.map((stu, idx) => (
                 <div
                   key={stu.id}
-                  className={`rounded-xl border p-4 flex items-center justify-between gap-3 ${
+                  className={`relative overflow-hidden rounded-xl border p-4 flex items-center justify-between gap-3 ${
                     idx === 0
-                      ? 'border-amber-300 bg-amber-50/70 text-slate-900'
+                      ? 'border-amber-300 bg-amber-50/85 text-slate-900'
                       : isDarkBg
-                        ? 'border-slate-800 bg-slate-800/40'
-                        : 'border-slate-200 bg-white'
+                        ? 'border-slate-800 bg-slate-800/70'
+                        : idx % 2 === 0
+                          ? 'border-pink-200 bg-pink-50/75'
+                          : 'border-sky-200 bg-sky-50/75'
                   }`}
                 >
-                  <div>
+                  <LotusPatternFill index={idx} opacity={isDarkBg ? 0.38 : 0.65} />
+                  <div
+                    className={`relative z-10 rounded-lg px-2.5 py-1 ${
+                      isDarkBg && idx !== 0 ? 'bg-slate-900/75' : 'bg-white/80'
+                    }`}
+                  >
                     <div className="text-xs font-semibold text-amber-700">Hạng {idx + 1}</div>
                     <div className="text-base font-bold mt-0.5">{stu.name}</div>
                     <div className="text-xs text-slate-500 tabular-nums mt-0.5">
                       Đúng {stu.correctCount}/{stu.answeredCount} câu
                     </div>
                   </div>
-                  <div className="text-2xl font-bold text-blue-600 tabular-nums">
+                  <div className="relative z-10 rounded-lg bg-white/85 px-2.5 py-1 text-2xl font-bold text-blue-600 tabular-nums">
                     {stu.totalScore}đ
                   </div>
                 </div>
@@ -359,14 +367,29 @@ export const StatsAndHistory: React.FC<StatsAndHistoryProps> = ({
                       className={isDarkBg ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50'}
                     >
                       <td className={`py-2.5 px-3 tabular-nums ${mutedText}`}>{idx + 1}</td>
-                      <td className="py-2.5 px-3 font-medium">
+                      <td className="py-2 px-3 font-medium">
                         <button
                           type="button"
                           onClick={() => setInspectStudent(stu)}
-                          className="text-left hover:text-blue-600 hover:underline cursor-pointer"
+                          className={`relative overflow-hidden w-full rounded-xl border px-3 py-1.5 text-left hover:border-blue-400 transition-colors cursor-pointer ${
+                            isDarkBg
+                              ? 'border-slate-700 bg-slate-800/80'
+                              : idx % 2 === 0
+                                ? 'border-pink-200/80 bg-pink-50/75'
+                                : 'border-sky-200/80 bg-sky-50/75'
+                          }`}
                           title="Xem lịch sử trả lời của học sinh này"
                         >
-                          {stu.name}
+                          <LotusPatternFill index={idx} opacity={isDarkBg ? 0.4 : 0.68} />
+                          <span
+                            className={`relative z-10 inline-block rounded-md px-2 py-0.5 font-semibold hover:text-blue-600 ${
+                              isDarkBg
+                                ? 'bg-slate-900/75 text-slate-100'
+                                : 'bg-white/80 text-slate-900'
+                            }`}
+                          >
+                            {stu.name}
+                          </span>
                         </button>
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums">{stu.callCount}</td>

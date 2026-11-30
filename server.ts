@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { handleTtsSynthesisRequest } from './lib/geminiTts';
 
 dotenv.config();
 
@@ -15,6 +16,11 @@ const PORT = Number(process.env.PORT) || 3000;
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  app.post('/api/tts', async (req, res) => {
+    const result = await handleTtsSynthesisRequest(req.body);
+    res.status(result.status).json(result.body);
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

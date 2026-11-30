@@ -1,133 +1,42 @@
+import { AiVoiceName } from '../types';
 import { soundFx } from './sound';
-
-export interface BrowserVoiceInfo {
-  voiceURI: string;
-  name: string;
-  lang: string;
-  localService: boolean;
-}
+import { convertMathToVietnamese, SpeechPlan, SpeechSegment } from './vietnameseSpeechText';
 
 interface SpeakOptions {
   text: string;
+  voiceName: AiVoiceName;
+  style?: string;
   volumePercent?: number;
-  voiceURI?: string;
-  rate?: number;
+  fallbackSegments?: SpeechSegment[];
   onError?: (message: string) => void;
   onStatusChange?: (speaking: boolean) => void;
 }
 
-function splitIntoChunks(text: string, maxLength = 150): string[] {
-  const normalized = text.replace(/\s+/g, ' ').trim();
-  if (!normalized) return [];
-  if (normalized.length <= maxLength) return [normalized];
-
-  const sentences = normalized
-    .split(/(?<=[.!?;:\n])\s+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  const chunks: string[] = [];
-  let current = '';
-
-  const pushLongPart = (part: string) => {
-    const words = part.split(' ');
-    let buf = '';
-    for (const w of words) {
-      if (!buf) {
-        buf = w;
-      } else if (buf.length + 1 + w.length <= maxLength) {
-        buf += ` ${w}`;
-      } else {
-        chunks.push(buf);
-        buf = w;
-      }
-    }
-    if (buf) chunks.push(buf);
-  };
-
-  for (const s of sentences) {
-    if (s.length > maxLength) {
-      if (current) {
-        chunks.push(current);
-        current = '';
-      }
-      pushLongPart(s);
-    } else if (!current) {
-      current = s;
-    } else if (current.length + 1 + s.length <= maxLength) {
-      current += ` ${s}`;
-    } else {
-      chunks.push(current);
-      current = s;
-    }
-  }
-
-  if (current) chunks.push(current);
-  return chunks;
-}
-
-function scoreVietnameseVoice(v: SpeechSynthesisVoice): number {
-  let score = 0;
-  const name = v.name.toLowerCase();
-  const lang = v.lang.toLowerCase();
-  if (lang === 'vi-vn') score += 20;
-  if (name.includes('natural')) score += 15;
-  if (name.includes('google')) score += 12;
-  if (name.includes('hoaimy') || name.includes('namminh')) score += 11;
-  if (name.includes('linh') || name.includes('mai') || name.includes('an')) score += 8;
-  if (!v.localService) score += 2;
-  return score;
-}
-
-function formatSpeechError(errorCode: string | undefined, hasVietnameseVoice: boolean): string {
-  switch (errorCode) {
-    case 'not-allowed':
-      return 'Trình duyệt đang chặn tự động phát giọng nói. Thầy cô hãy nhấn trực tiếp vào nút đọc hoặc cho phép phát âm thanh.';
-    case 'audio-busy':
-    case 'audio-hardware':
-      return 'Thiết bị âm thanh đang bận hoặc chưa sẵn sàng để phát giọng đọc.';
-    case 'language-unavailable':
-    case 'voice-unavailable':
-      return 'Trình duyệt hoặc thiết bị hiện chưa có gói giọng đọc Tiếng Việt (vi-VN). Khuyến nghị dùng Google Chrome hoặc Microsoft Edge.';
-    case 'network':
-      return 'Không thể kết nối mạng để tải giọng đọc trực tuyến của trình duyệt.';
-    default:
-      return hasVietnameseVoice
-        ? 'Không thể phát giọng đọc Tiếng Việt trên trình duyệt. Vui lòng thử chọn lại giọng đọc khác trong Cài đặt.'
-        : 'Trình duyệt hiện tại chưa có giọng đọc Tiếng Việt cài sẵn. Khuyến nghị dùng Google Chrome hoặc Microsoft Edge để có giọng Tiếng Việt.';
-  }
-}
-
-class BrowserVoiceService {
+class AiVoiceService {
+  private cache = new Map<string, string>();
+  private currentAudio: HTMLAudioElement | null = null;
+  private abortController: AbortController | null = null;
   private sessionId = 0;
   private activeUtterances = new Set<SpeechSynthesisUtterance>();
-  private unlocked = false;
+  private quotaBlockedUntil = 0;
+  private quotaMessage = '';
 
-  public unlock() {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    try {
-      const synth = window.speechSynthesis;
-      synth.getVoices();
-      if (synth.paused) {
-        synth.resume();
-      }
-      if (!this.unlocked && !synth.speaking && !synth.pending) {
-        const silent = new SpeechSynthesisUtterance(' ');
-        silent.volume = 0;
-        silent.lang = 'vi-VN';
-        this.activeUtterances.add(silent);
-        silent.onend = () => this.activeUtterances.delete(silent);
-        silent.onerror = () => this.activeUtterances.delete(silent);
-        synth.speak(silent);
-        this.unlocked = true;
-      }
-    } catch {
-      // Ignore unlock failures on restricted browsers
-    }
+  public resetQuotaCooldown() {
+    this.quotaBlockedUntil = 0;
+    this.quotaMessage = '';
   }
 
   public stop() {
     this.sessionId++;
+    if (this.abortController) {
+      this.abortController.abort();
+      this.abortController = null;
+    }
+    if (this.currentAudio) {
+      this.currentAudio.pause();
+      this.currentAudio.currentTime = 0;
+      this.currentAudio = null;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       const synth = window.speechSynthesis;
       if (synth.speaking || synth.pending || synth.paused) {
@@ -138,224 +47,213 @@ class BrowserVoiceService {
     soundFx.duckBgm(false);
   }
 
-  public getVietnameseVoices(): BrowserVoiceInfo[] {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
-    const voices = window.speechSynthesis.getVoices();
-    return voices
-      .filter((v) => v.lang.toLowerCase().startsWith('vi'))
-      .sort((a, b) => scoreVietnameseVoice(b) - scoreVietnameseVoice(a))
-      .map((v) => ({
-        voiceURI: v.voiceURI,
-        name: v.name,
-        lang: v.lang,
-        localService: v.localService,
-      }));
-  }
-
-  public subscribeVoices(callback: (voices: BrowserVoiceInfo[]) => void): () => void {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      callback([]);
-      return () => {};
-    }
-
-    const synth = window.speechSynthesis;
-    const emit = () => callback(this.getVietnameseVoices());
-    emit();
-
-    synth.addEventListener?.('voiceschanged', emit);
-    const pollId = window.setTimeout(emit, 350);
-
-    return () => {
-      synth.removeEventListener?.('voiceschanged', emit);
-      window.clearTimeout(pollId);
-    };
-  }
-
   private async waitForVoices(synth: SpeechSynthesis): Promise<SpeechSynthesisVoice[]> {
     const initial = synth.getVoices();
     if (initial.length > 0) return initial;
 
     return new Promise<SpeechSynthesisVoice[]>((resolve) => {
       let settled = false;
-      const finish = () => {
+      const done = () => {
         if (settled) return;
         settled = true;
-        window.clearTimeout(timeoutId);
+        window.clearTimeout(timer);
         synth.removeEventListener?.('voiceschanged', onChanged);
         resolve(synth.getVoices());
       };
-
       const onChanged = () => {
-        if (synth.getVoices().length > 0) {
-          finish();
-        }
+        if (synth.getVoices().length > 0) done();
       };
-
       synth.addEventListener?.('voiceschanged', onChanged);
-      const timeoutId = window.setTimeout(finish, 600);
+      const timer = window.setTimeout(done, 550);
     });
   }
 
-  private pickVoice(
-    voices: SpeechSynthesisVoice[],
-    preferredURI?: string,
-  ): SpeechSynthesisVoice | null {
-    const viVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('vi'));
-    if (viVoices.length === 0) return null;
+  private async speakBrowserSegments(
+    segments: SpeechSegment[],
+    volumePercent: number,
+    mySession: number,
+  ): Promise<void> {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
 
-    if (preferredURI) {
-      const exact = viVoices.find((v) => v.voiceURI === preferredURI);
-      if (exact) return exact;
+    const synth = window.speechSynthesis;
+    if (synth.speaking || synth.pending || synth.paused) {
+      synth.cancel();
+      await new Promise((r) => window.setTimeout(r, 85));
+      if (mySession !== this.sessionId) return;
     }
 
-    const sorted = [...viVoices].sort(
-      (a, b) => scoreVietnameseVoice(b) - scoreVietnameseVoice(a),
-    );
-    return sorted[0] ?? null;
-  }
+    const voices = await this.waitForVoices(synth);
+    if (mySession !== this.sessionId) return;
 
-  private speakSingleChunk(
-    synth: SpeechSynthesis,
-    chunkText: string,
-    voice: SpeechSynthesisVoice | null,
-    volumePercent: number,
-    rate: number,
-    mySession: number,
-  ): Promise<{ ok: boolean; errorCode?: string }> {
-    return new Promise((resolve) => {
-      if (mySession !== this.sessionId) {
-        resolve({ ok: false, errorCode: 'canceled' });
-        return;
-      }
+    const viVoice =
+      voices.find((v) => v.lang.toLowerCase() === 'vi-vn') ??
+      voices.find((v) => v.lang.toLowerCase().startsWith('vi')) ??
+      null;
 
-      const utterance = new SpeechSynthesisUtterance(chunkText);
-      utterance.lang = voice?.lang || 'vi-VN';
-      utterance.rate = Math.max(0.6, Math.min(1.5, rate));
-      utterance.pitch = 1.0;
-      utterance.volume = Math.max(0, Math.min(1, volumePercent / 100));
-      if (voice) {
-        utterance.voice = voice;
-      }
+    for (const seg of segments) {
+      if (mySession !== this.sessionId) return;
+      const spokenText = seg.text.trim();
+      if (!spokenText) continue;
 
-      this.activeUtterances.add(utterance);
+      await new Promise<void>((resolve) => {
+        const utterance = new SpeechSynthesisUtterance(spokenText);
+        utterance.lang = viVoice?.lang || 'vi-VN';
+        utterance.rate = seg.slow ? 0.86 : 0.94;
+        utterance.pitch = 1.0;
+        utterance.volume = Math.max(0, Math.min(1, volumePercent / 100));
+        if (viVoice) {
+          utterance.voice = viVoice;
+        }
 
-      let settled = false;
-      const finish = (ok: boolean, errorCode?: string) => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(safetyTimer);
-        window.clearInterval(keepAliveTimer);
-        this.activeUtterances.delete(utterance);
-        resolve({ ok, errorCode });
-      };
+        this.activeUtterances.add(utterance);
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          this.activeUtterances.delete(utterance);
+          resolve();
+        };
 
-      const safetyTimer = window.setTimeout(
-        () => finish(true),
-        Math.max(8000, chunkText.length * 180),
-      );
+        const timer = window.setTimeout(finish, Math.max(6000, spokenText.length * 180));
+        utterance.onend = finish;
+        utterance.onerror = finish;
 
-      // Workaround for Chrome pausing speechSynthesis on longer utterances
-      const keepAliveTimer = window.setInterval(() => {
         if (mySession !== this.sessionId) {
-          finish(false, 'canceled');
+          finish();
           return;
         }
-        if (synth.paused) {
-          synth.resume();
-        }
-      }, 4000);
+        if (synth.paused) synth.resume();
+        synth.speak(utterance);
+      });
 
-      utterance.onend = () => finish(true);
-      utterance.onerror = (ev) => finish(false, ev.error);
-
-      if (synth.paused) {
-        synth.resume();
+      if (mySession !== this.sessionId) return;
+      if (seg.pauseAfterMs && seg.pauseAfterMs > 0) {
+        await new Promise((r) => window.setTimeout(r, seg.pauseAfterMs));
       }
-      synth.speak(utterance);
+    }
+  }
+
+  public async speakPlan(
+    plan: SpeechPlan,
+    options: Omit<SpeakOptions, 'text' | 'style' | 'fallbackSegments'>,
+  ): Promise<void> {
+    return this.speak({
+      ...options,
+      text: plan.aiText,
+      style: plan.aiStyle,
+      fallbackSegments: plan.fallbackSegments,
     });
   }
 
   public async speak({
     text,
+    voiceName,
+    style,
     volumePercent = 90,
-    voiceURI,
-    rate = 1,
+    fallbackSegments,
     onError,
     onStatusChange,
   }: SpeakOptions): Promise<void> {
-    const clean = text.trim();
+    const clean = convertMathToVietnamese(text);
     if (!clean) return;
 
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      onError?.('Trình duyệt hiện tại không hỗ trợ tính năng đọc văn bản (Web Speech API).');
-      return;
-    }
-
-    const synth = window.speechSynthesis;
-    const hadActiveSpeech = synth.speaking || synth.pending || synth.paused;
-
-    // Cancel any ongoing utterance and bump session token
     this.stop();
+
     const mySession = ++this.sessionId;
+    const effectiveStyle =
+      style ??
+      'Đọc Tiếng Việt chuẩn, rõ ràng, chậm rãi và rành mạch như giáo viên đang giảng bài trên lớp.';
+    const cacheKey = `${voiceName}::${effectiveStyle}::${clean}`;
+    const controller = new AbortController();
+    this.abortController = controller;
+
+    const segmentsToUse: SpeechSegment[] =
+      fallbackSegments && fallbackSegments.length > 0
+        ? fallbackSegments
+        : [{ text: clean, slow: true }];
 
     try {
       onStatusChange?.(true);
       soundFx.duckBgm(true);
 
-      if (hadActiveSpeech) {
-        // Give Chromium/Edge Blink speech dispatcher time to flush cancel() before speaking again
-        await new Promise((r) => window.setTimeout(r, 90));
-        if (mySession !== this.sessionId) return;
-      }
-
-      const voices = await this.waitForVoices(synth);
-      if (mySession !== this.sessionId) return;
-
-      const selectedVoice = this.pickVoice(voices, voiceURI);
-      const hasViVoice = voices.some((v) => v.lang.toLowerCase().startsWith('vi'));
-      const chunks = splitIntoChunks(clean, 150);
-
-      for (const chunk of chunks) {
-        if (mySession !== this.sessionId) return;
-
-        let res = await this.speakSingleChunk(
-          synth,
-          chunk,
-          selectedVoice,
-          volumePercent,
-          rate,
-          mySession,
-        );
-
-        // If a specific voice failed, retry once letting the browser pick its default vi-VN voice
-        if (!res.ok && selectedVoice && mySession === this.sessionId && res.errorCode !== 'canceled' && res.errorCode !== 'interrupted') {
-          res = await this.speakSingleChunk(
-            synth,
-            chunk,
-            null,
-            volumePercent,
-            rate,
-            mySession,
-          );
-        }
-
-        if (!res.ok) {
-          if (
-            mySession === this.sessionId &&
-            res.errorCode !== 'canceled' &&
-            res.errorCode !== 'interrupted'
-          ) {
-            onError?.(formatSpeechError(res.errorCode, hasViVoice));
+      let audioDataUrl = this.cache.get(cacheKey);
+      if (!audioDataUrl) {
+        if (Date.now() < this.quotaBlockedUntil) {
+          if (this.quotaMessage) {
+            onError?.(this.quotaMessage);
           }
+          await this.speakBrowserSegments(segmentsToUse, volumePercent, mySession);
           return;
         }
+
+        const res = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: clean,
+            voiceName,
+            style: effectiveStyle,
+          }),
+          signal: controller.signal,
+        });
+
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const serverMsg =
+            typeof payload?.error === 'string'
+              ? payload.error
+              : `Không thể tạo giọng đọc AI (HTTP ${res.status}).`;
+
+          if (res.status === 429 || payload?.code === 'QUOTA_EXCEEDED') {
+            const retrySec = Math.max(60, Number(payload?.retryAfterSeconds) || 300);
+            this.quotaBlockedUntil = Date.now() + retrySec * 1000;
+            this.quotaMessage = serverMsg;
+          }
+
+          onError?.(serverMsg);
+          await this.speakBrowserSegments(segmentsToUse, volumePercent, mySession);
+          return;
+        }
+
+        if (!payload?.audioBase64) {
+          throw new Error('Máy chủ không trả về dữ liệu âm thanh.');
+        }
+
+        const mime = payload.mimeType || 'audio/wav';
+        audioDataUrl = `data:${mime};base64,${payload.audioBase64}`;
+
+        if (this.cache.size >= 100) {
+          const oldestKey = this.cache.keys().next().value;
+          if (oldestKey) this.cache.delete(oldestKey);
+        }
+        this.cache.set(cacheKey, audioDataUrl);
       }
-    } catch {
-      if (mySession === this.sessionId) {
-        onError?.('Không thể phát giọng đọc Tiếng Việt trên trình duyệt.');
+
+      if (controller.signal.aborted || mySession !== this.sessionId) {
+        return;
       }
+
+      const audio = new Audio(audioDataUrl);
+      audio.volume = Math.max(0, Math.min(1, volumePercent / 100));
+      this.currentAudio = audio;
+
+      await new Promise<void>((resolve) => {
+        audio.onended = () => resolve();
+        audio.onerror = () => resolve();
+        audio.play().catch(() => resolve());
+      });
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+      const msg =
+        err instanceof Error ? err.message : 'Lỗi không xác định khi phát giọng đọc AI.';
+      onError?.(msg);
+      await this.speakBrowserSegments(segmentsToUse, volumePercent, mySession);
     } finally {
       if (mySession === this.sessionId) {
+        this.currentAudio = null;
         soundFx.duckBgm(false);
         onStatusChange?.(false);
       }
@@ -363,4 +261,4 @@ class BrowserVoiceService {
   }
 }
 
-export const aiVoice = new BrowserVoiceService();
+export const aiVoice = new AiVoiceService();

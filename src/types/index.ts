@@ -107,6 +107,24 @@ export type WheelPaletteId =
   | 'warm_sunset'
   | 'classic_royal';
 
+export type AiVoiceName = 'Kore' | 'Puck' | 'Zephyr' | 'Charon' | 'Fenrir';
+
+export const AI_VOICE_LABELS: Record<AiVoiceName, { name: string; desc: string }> = {
+  Kore: { name: 'Cô giáo Mai (Kore)', desc: 'Giọng nữ ấm áp, truyền cảm, rõ ràng' },
+  Zephyr: { name: 'Cô giáo Lan (Zephyr)', desc: 'Giọng nữ nhẹ nhàng, thân thiện' },
+  Puck: { name: 'Thầy giáo Minh (Puck)', desc: 'Giọng nam trẻ trung, sôi nổi' },
+  Fenrir: { name: 'MC Hùng (Fenrir)', desc: 'Giọng nam hào hứng, năng lượng cao' },
+  Charon: { name: 'Thầy giáo Nam (Charon)', desc: 'Giọng nam trầm ấm, đĩnh đạc' },
+};
+
+export type BgmStyle = 'upbeat' | 'rumba' | 'chachacha';
+
+export const BGM_STYLE_LABELS: Record<BgmStyle, string> = {
+  upbeat: 'Trò chơi sôi động (Mặc định)',
+  rumba: 'Rumba sôi động',
+  chachacha: 'Cha-cha-cha sôi động',
+};
+
 export type BackgroundThemeId =
   | 'clean_studio'
   | 'chalkboard_green'
@@ -120,10 +138,10 @@ export interface AppSettings {
   soundVolume: number; // 0 to 100
   bgmEnabled: boolean;
   bgmVolume: number; // 0 to 100
+  bgmStyle: BgmStyle;
   aiVoiceEnabled: boolean;
+  aiVoiceName: AiVoiceName;
   aiVoiceReadOptions: boolean;
-  browserVoiceURI?: string;
-  voiceRate?: number;
   defaultTimerSeconds: number;
   wheelPalette: WheelPaletteId;
   backgroundTheme: BackgroundThemeId;
@@ -145,10 +163,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   soundVolume: 80,
   bgmEnabled: true,
   bgmVolume: 35,
+  bgmStyle: 'chachacha',
   aiVoiceEnabled: true,
+  aiVoiceName: 'Kore',
   aiVoiceReadOptions: true,
-  browserVoiceURI: '',
-  voiceRate: 1,
   defaultTimerSeconds: 30,
   wheelPalette: 'festive_rainbow',
   backgroundTheme: 'clean_studio',

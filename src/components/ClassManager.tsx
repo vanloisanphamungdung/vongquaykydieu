@@ -14,7 +14,9 @@ import {
 } from 'lucide-react';
 import { Classroom, Student } from '../types';
 import { createId, parseStudentText, parseStudentsFromFile } from '../utils/fileParsers';
+import { useTransparentLotusUrls } from '../utils/lotusAssets';
 import { ConfirmDialog } from './ConfirmDialog';
+import { LotusPatternFill } from './LotusPatternFill';
 
 interface ClassManagerProps {
   classes: Classroom[];
@@ -55,6 +57,7 @@ export const ClassManager: React.FC<ClassManagerProps> = ({
   }>({ open: false, title: '', message: '', onConfirm: () => {} });
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const { blueUrl, pinkUrl } = useTransparentLotusUrls();
 
   const currentClass = useMemo(
     () => classes.find((c) => c.id === selectedClassId) ?? null,
@@ -585,10 +588,34 @@ export const ClassManager: React.FC<ClassManagerProps> = ({
                                   </button>
                                 </div>
                               ) : (
-                                <div className="flex items-center gap-2">
-                                  <span className="font-medium">{stu.name}</span>
+                                <div
+                                  className={`relative overflow-hidden rounded-xl border px-3 py-2 flex items-center gap-2.5 ${
+                                    isDarkBg
+                                      ? 'border-slate-700 bg-slate-800/90'
+                                      : idx % 2 === 0
+                                        ? 'border-pink-200/80 bg-pink-50/75'
+                                        : 'border-sky-200/80 bg-sky-50/75'
+                                  }`}
+                                >
+                                  <LotusPatternFill index={idx} opacity={isDarkBg ? 0.45 : 0.72} />
+                                  <span className="relative z-10 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/80 bg-white/90 shadow-xs">
+                                    <img
+                                      src={idx % 2 === 0 ? pinkUrl : blueUrl}
+                                      alt=""
+                                      className="h-5 w-5 object-contain"
+                                    />
+                                  </span>
+                                  <span
+                                    className={`relative z-10 rounded-lg px-2 py-0.5 font-semibold ${
+                                      isDarkBg
+                                        ? 'bg-slate-900/75 text-slate-100'
+                                        : 'bg-white/80 text-slate-900'
+                                    }`}
+                                  >
+                                    {stu.name}
+                                  </span>
                                   {isDup && (
-                                    <span className="text-xs text-amber-600 font-medium">
+                                    <span className="relative z-10 rounded-md bg-amber-100/90 px-1.5 py-0.5 text-xs text-amber-800 font-medium">
                                       (Trùng tên)
                                     </span>
                                   )}
